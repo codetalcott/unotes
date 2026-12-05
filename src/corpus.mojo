@@ -1,50 +1,12 @@
-"""The notes and the themes, held in memory, and the scan that filters them.
+"""The notes and the themes, held in memory, and the facets that filter them.
 
 No HTTP and no I/O in this file, so every function here is reachable by
 `uv run m0 test`. `sources.mojo` fills a `Corpus` from the notes database
-and the theme map, once, at startup.
-
-Search is a byte scan over a lowered copy of each note. A query comes from
-a request and may not be UTF-8, so nothing here slices a `String`: the scan
-reads `as_bytes()` spans and compares bytes.
+and the theme map, once, at startup. The query is `search.mojo`'s: it turns
+`Filter.q` into the order `select` filters.
 """
 
 comptime PAGE_SIZE = 25
-
-
-def _lower(s: String) -> String:
-    """ASCII-lowered copy. Bytes above 0x7F pass through, so `É` does not
-    match `é`; the corpus is English and the rule stays one line."""
-    var src = s.as_bytes()
-    var out = List[UInt8](capacity=len(src))
-    for i in range(len(src)):
-        var b = src[i]
-        if b >= 65 and b <= 90:
-            b += 32
-        out.append(b)
-    return String(unsafe_from_utf8=Span(out))
-
-
-def contains_bytes(hay: Span[UInt8, _], needle: Span[UInt8, _]) -> Bool:
-    """Whether `needle` occurs in `hay`. An empty needle matches."""
-    var n = len(needle)
-    var h = len(hay)
-    if n == 0:
-        return True
-    if n > h:
-        return False
-    var first = needle[0]
-    var last_start = h - n
-    var i = 0
-    while i <= last_start:
-        if hay[i] == first:
-            var j = 1
-            while j < n and hay[i + j] == needle[j]:
-                j += 1
-            if j == n:
-                return True
-        i += 1
-    return False
 
 
 def _has(values: List[String], wanted: String) -> Bool:
@@ -108,6 +70,14 @@ struct Filter(Copyable, Movable):
         self.commented = False
         self.page = 1
 
+    def searching(self) -> Bool:
+        """Whether `q` asks for a search: anything but ASCII whitespace."""
+        var b = self.q.as_bytes()
+        for i in range(len(b)):
+            if b[i] != 32 and (b[i] < 9 or b[i] > 13):
+                return True
+        return False
+
     def is_empty(self) -> Bool:
         return (
             self.q.byte_length() == 0
@@ -133,7 +103,6 @@ struct Corpus(Movable, Sized):
     var kinds: List[List[String]]
     var institutions: List[List[String]]
     var eras: List[List[String]]
-    var haystacks: List[String]
 
     var era_facet: Facet
     var kind_facet: Facet
@@ -159,7 +128,6 @@ struct Corpus(Movable, Sized):
         self.kinds = List[List[String]]()
         self.institutions = List[List[String]]()
         self.eras = List[List[String]]()
-        self.haystacks = List[String]()
         self.era_facet = Facet()
         self.kind_facet = Facet()
         self.institution_facet = Facet()
@@ -188,10 +156,7 @@ struct Corpus(Movable, Sized):
         var eras: List[String],
     ):
         """One note, counted into every facet it carries."""
-        var hay = String(note, "\n", source, "\n", comment)
         for i in range(len(keywords)):
-            hay += "\n"
-            hay += keywords[i]
             self.keyword_facet.count(keywords[i])
         for i in range(len(kinds)):
             self.kind_facet.count(kinds[i])
@@ -201,7 +166,6 @@ struct Corpus(Movable, Sized):
             self.era_facet.count(eras[i])
 
         self.ids.append(id)
-        self.haystacks.append(_lower(hay))
         self.notes.append(note^)
         self.sources.append(source^)
         self.comments.append(comment^)
@@ -249,12 +213,20 @@ struct Corpus(Movable, Sized):
                     break
         return out^
 
-    def select(self, want: Filter) -> List[Int]:
-        """Indexes of every note `want` matches, in corpus order."""
-        var needle = _lower(want.q)
-        var needle_bytes = needle.as_bytes()
-        var out = List[Int]()
+    def every(self) -> List[Int]:
+        """Every note's index, in corpus order."""
+        var out = List[Int](capacity=len(self.ids))
         for i in range(len(self.ids)):
+            out.append(i)
+        return out^
+
+    def select(self, want: Filter, order: List[Int]) -> List[Int]:
+        """The notes in `order` that every facet in `want` admits, in
+        `order`'s order. `want.q` is not read here: the search has already
+        turned it into `order`."""
+        var out = List[Int]()
+        for n in range(len(order)):
+            var i = order[n]
             if want.commented and self.comments[i].byte_length() == 0:
                 continue
             if want.era.byte_length() > 0 and not _has(self.eras[i], want.era):
@@ -267,10 +239,6 @@ struct Corpus(Movable, Sized):
                 continue
             if want.keyword.byte_length() > 0 and not _has(
                 self.keywords[i], want.keyword
-            ):
-                continue
-            if len(needle_bytes) > 0 and not contains_bytes(
-                self.haystacks[i].as_bytes(), needle_bytes
             ):
                 continue
             out.append(i)

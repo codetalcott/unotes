@@ -1380,3 +1380,88 @@ in 35–54 ms. Signed out, `/notes` is a 303 to `/login` and a swap a 401,
 and `http://` is a 301 to `https://`. The pages are still `no-store`
 (finding 16). The way back is release v7's image,
 `registry.fly.io/unotes:m0-0.11.0`.
+
+## 2026-12-05 — search on FTS5: a query's words, not only the whole string
+
+**Why.** The scan took a query as one string, so `town college` found only
+the notes saying exactly that. On 24 multi-word queries drawn from the
+theme map's titles and tensions, it found none of the notes each theme
+cites. That measurement, and the choice among three FTS5 configurations,
+were made on the owner's notes outside this repository. What follows is
+what this repository's code does on them.
+
+**What changed.** `src/search.mojo` builds an FTS5 table in an in-memory
+SQLite database.
+- It is built in `make`, once per worker, loop or pool thread, and nothing
+  writes to it afterwards.
+- It uses the trigram tokenizer, over each note's text, keywords, source and
+  comment: the fields the scan read.
+- A query lists first the notes holding it whole, the scan's answer, then
+  the notes holding any of its words. Each part is in bm25 order, then
+  corpus order.
+- The list says "best match first" when a query ordered it.
+- `x-scan-us` and the page's "scanned in N µs" keep their names, because the
+  soak harness reads them. They now time the search and the facets together.
+
+**Why trigram, and the one thing it drops.** FTS5's default tokenizer matches
+whole words only, so "foot" would no longer find "football". Trigram matches
+a word inside a longer one, as the scan did.
+
+This was checked on the real notes, through HTTP, the server on `main`
+against this one. The queries were the 164 keyword terms the owner's notes
+use.
+- **Every term but one** returns every note the scan returned.
+- **The exception is `U`.** In trigram a word or query of one or two
+  characters matches nothing, and the scan's 530 notes for `U` were every note
+  holding the letter u. `/keywords/U` still lists that keyword's notes.
+- **The 37 multi-word terms:** the 225 notes holding the term as typed are
+  all listed before any note holding only some of its words.
+
+**What it costs.** On the M4, default build, one worker, `x-scan-us`, six of
+each:
+
+| query | the scan (`main`) | FTS5 |
+|---|---|---|
+| `q=the` | 35–44 µs | 404–476 µs |
+| `q=football` | 405–422 µs | 165–203 µs |
+| `q=chapel` | 440–443 µs | 106–136 µs |
+| `q=zzzzqqqq` | 411–422 µs | 11–28 µs |
+| the 24 sentence-length queries, best of six each: median, max | 459, 572 µs | 1,481, 3,157 µs |
+
+- **Speed.** A common word costs ten times what it did, and a rare one a
+  third. A pasted sentence costs up to 3.2 ms, against the scan's worst of
+  0.57 ms. So on the M4, the first entry's "comfortably under a millisecond"
+  still holds for typed words, but not for a sentence. None of this was
+  measured on the Fly machine.
+- **Memory and startup.**
+  - Building the index took 32.5 ms at start; the startup line now prints it.
+  - The server's resident memory after these queries was 31.4 MB, against
+    17.5 MB for `main` (one reading each).
+  - Under `--blocking-threads`, each pool thread holds its own index.
+
+**What it deploys.** Nothing new.
+- `libsqlite3-0` is in the image already. FTS5's trigram tokenizer is in
+  SQLite from 3.34, and Debian 12's package (3.40.1) configures
+  `--enable-fts5`.
+- A SQLite without either is refused. With the module misnamed once to
+  check, the server exited 78 with `host: the handler's make raised …: the
+  search index needs SQLite's FTS5 with the trigram tokenizer …, and
+  libsqlite3.dylib refused it: … no such module`.
+- Not deployed, and the image was not built here (docker was not running).
+  The deploy is the owner's step.
+
+The first entry said FTS5 "would not have been faster at this size, only
+more to deploy". That was about speed, and for a common word the table above
+agrees. This change is for what the search finds.
+
+Tests: 37 → 46. `test/test_search.mojo` is new. Its orders were computed by
+a Python replica of the index, not read off this code. Each behaviour it
+pins failed its test when broken once:
+- the exact-first order, which needs a corpus built for it, because on the
+  sample bm25 already agrees with it;
+- trigram;
+- the quoting;
+- the NUL check: FTS5's query parser stops at a NUL ("unterminated string"),
+  so a query holding one matches nothing.
+
+`smoke.sh` probes a multi-word query and a NUL.

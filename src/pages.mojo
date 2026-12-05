@@ -215,8 +215,8 @@ def render_list(
     corpus: Corpus, want: Filter, matches: List[Int], scan_us: Int,
     user: String, csrf: String,
 ) raises -> String:
-    """The list: the filter form, the count and what the scan cost, one page
-    of rows, the pager."""
+    """The list: the filter form, the count, the order when a query set it,
+    what finding the notes cost, one page of rows, the pager."""
     var f = Frag(ROOT_ID)
     f.raw(_chrome(f, user, csrf))
     var commented = attr("type", "checkbox") + attr("name", "commented") + attr("value", "1")
@@ -239,9 +239,10 @@ def render_list(
         page = 1
     if page > pages:
         page = pages
+    var order = String(" · best match first") if want.searching() else String("")
     f.raw(el("p", attr("class", "count"), text(String(
         len(matches), " of ", len(corpus), " notes · page ", page, " of ", pages,
-        " · scanned in ", scan_us, " µs",
+        order, " · scanned in ", scan_us, " µs",
     ))))
     var first = (page - 1) * PAGE_SIZE
     var last = first + PAGE_SIZE
