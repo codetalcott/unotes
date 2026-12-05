@@ -108,6 +108,15 @@ grep -q '&lt;script&gt;' smoke.body || fail "note 12 is not there escaped"
 curl -s --max-time 5 -b "$JAR" -H 'HX-Request-Type: partial' "$BASE/themes/1" \
     | grep -q '4 notes cited' || fail "theme 1 does not cite its four notes"
 
+# Words the scan took as one string are searched one by one, best match first.
+curl -s --max-time 5 -b "$JAR" -H 'HX-Request-Type: partial' "$BASE/notes?q=town%20college" >smoke.body
+grep -q '3 of 12 notes' smoke.body || fail "q=town college did not find the three notes holding either word"
+grep -q 'best match first' smoke.body || fail "a searched list does not say it is in best-match order"
+
+# A query holding a NUL byte is answered: FTS5's query parser would refuse it.
+code=$(curl -s --max-time 5 -b "$JAR" -o /dev/null -w '%{http_code}' "$BASE/notes?q=chapel%00")
+[ "$code" = 200 ] || fail "a query holding a NUL answered $code"
+
 # A query that is not UTF-8 is answered, and the server is still up after it.
 code=$(curl -s --max-time 5 -b "$JAR" -o /dev/null -w '%{http_code}' "$BASE/notes?q=%80%C3%28")
 [ "$code" = 200 ] || fail "a non-UTF-8 query answered $code"

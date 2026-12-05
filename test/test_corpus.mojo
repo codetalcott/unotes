@@ -1,13 +1,14 @@
-"""The corpus: the invented sample loaded whole, the facets, the scan.
+"""The corpus: the invented sample loaded whole, the facets.
 
 Everything here reads `data/sample.sql` and `data/sample-theme-map.md`,
 which are committed and invented, so this passes on a checkout that has
-never seen the real notes. How they are read is `test_sources.mojo`'s.
+never seen the real notes. How they are read is `test_sources.mojo`'s; the
+query is `test_search.mojo`'s.
 """
 
-from std.testing import TestSuite, assert_equal, assert_false, assert_true
+from std.testing import TestSuite, assert_equal
 
-from corpus import Corpus, Filter, contains_bytes, page_count
+from corpus import Corpus, Filter, page_count
 from sources import load_corpus, repeating
 
 comptime NOTES = "data/sample.sql"
@@ -43,9 +44,9 @@ def test_a_facet_counts_a_two_valued_note_under_both() raises:
     var c = _sample()
     var want = Filter()
     want.kind = String("Press")
-    assert_equal(len(c.select(want)), 2)
+    assert_equal(len(c.select(want, c.every())), 2)
     want.kind = String("Students")
-    assert_equal(len(c.select(want)), 4)
+    assert_equal(len(c.select(want, c.every())), 4)
     # The era facet is by name, the others by count.
     assert_equal(c.era_facet.values[0], "1890s")
     assert_equal(c.kind_facet.values[0], "Students")
@@ -57,45 +58,25 @@ def test_filters_narrow_together() raises:
     var want = Filter()
     want.era = String("1890s")
     want.institution = String("Harrow")
-    assert_equal(len(c.select(want)), 5)
+    assert_equal(len(c.select(want, c.every())), 5)
     want.keyword = String("athletics")
-    var got = c.select(want)
+    var got = c.select(want, c.every())
     assert_equal(len(got), 1)
     assert_equal(c.ids[got[0]], 10)
     want.commented = True
-    assert_equal(len(c.select(want)), 0)
+    assert_equal(len(c.select(want, c.every())), 0)
 
 
-def test_search_is_case_blind_and_reads_source_comment_and_keywords() raises:
+def test_facets_keep_the_order_they_are_given() raises:
     var c = _sample()
     var want = Filter()
-    want.q = String("DEPOT")
-    assert_equal(len(c.select(want)), 1)
-    want.q = String("lantern")  # a source
-    assert_equal(len(c.select(want)), 2)
-    want.q = String("faculty simply")  # a comment
-    assert_equal(len(c.select(want)), 1)
-    want.q = String("chapel")  # a keyword, and the note's own text
-    assert_equal(len(c.select(want)), 1)
-    want.q = String("no such words anywhere")
-    assert_equal(len(c.select(want)), 0)
-
-
-def test_a_query_that_is_not_utf8_matches_nothing_and_traps_nothing() raises:
-    var c = _sample()
-    var bad: List[UInt8] = [UInt8(0x80), UInt8(0xC3), UInt8(0x28)]
-    var want = Filter()
-    want.q = String(unsafe_from_utf8=Span(bad))
-    assert_equal(len(c.select(want)), 0)
-
-
-def test_contains_bytes_at_both_ends() raises:
-    var hay = String("abcdef")
-    assert_true(contains_bytes(hay.as_bytes(), String("abc").as_bytes()))
-    assert_true(contains_bytes(hay.as_bytes(), String("def").as_bytes()))
-    assert_true(contains_bytes(hay.as_bytes(), String("").as_bytes()))
-    assert_false(contains_bytes(hay.as_bytes(), String("efg").as_bytes()))
-    assert_false(contains_bytes(hay.as_bytes(), String("abcdefg").as_bytes()))
+    want.institution = String("Harrow")
+    var order: List[Int] = [c.find(10), c.find(4), c.find(2), c.find(1)]
+    var got = c.select(want, order)
+    assert_equal(len(got), 3)
+    assert_equal(c.ids[got[0]], 10)
+    assert_equal(c.ids[got[1]], 2)
+    assert_equal(c.ids[got[2]], 1)
 
 
 def test_themes_cite_notes_both_ways() raises:

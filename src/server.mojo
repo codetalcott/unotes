@@ -14,7 +14,8 @@ memory, behind one login. Server-rendered, swapped in place by htmx 4.
 Every page is a whole document or the bare `#unotes` fragment, decided from
 the request's headers; everything but /login and /health needs the session.
 
-`corpus.mojo` holds the notes and the scan, `pages.mojo` the rendering,
+`corpus.mojo` holds the notes and the facets, `search.mojo` the search
+index (FTS5, in memory), `pages.mojo` the rendering,
 `views.mojo` the state, the login's policy and the table; the login itself
 is `m0_http.login`; `sources.mojo` reads the corpus. The input is the
 owner's `notes.sqlite`, opened read-only, and `theme-map.md`: UNOTES_NOTES

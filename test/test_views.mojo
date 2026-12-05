@@ -148,6 +148,8 @@ def test_the_list_filters_from_the_query_and_reports_its_scan() raises:
         _get("/notes?era=1890s&institution=Harrow&q=COACH", cookie, partial=True), app
     ))
     assert_true("1 of 12 notes" in some)
+    assert_true("best match first" in some)
+    assert_false("best match first" in _body(all))
     assert_true('href="/notes/10"' in some)
     # The form comes back holding what was asked, so the view is its own state.
     assert_true('value="COACH"' in some)

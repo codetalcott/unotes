@@ -15,7 +15,7 @@ database read-only, never written. Their copies in `data/` are gitignored,
 and `smoke.sh` and CI fail if either is ever tracked.
 
     uv sync
-    uv run m0 test                  # 37 tests, no link, no server
+    uv run m0 test                  # 46 tests, no link, no server
     ./smoke.sh                      # build, serve the sample, probe the wire
     ./serve.sh                      # the real notes at http://localhost:8080
 
@@ -50,6 +50,19 @@ database is not, the server refuses to start rather than serve the sample
 in its place; an image refuses to build while the old export is in `data/`
 at all. libsqlite3 is opened at run time: macOS has one, the image
 installs `libsqlite3-0`, and `M0_LIBSQLITE3` names another.
+
+A search lists first the notes holding the whole query as typed, then the
+notes holding any of its words, each part best match first (bm25).
+- It is case-blind, and reads a note's text, source, comment and keywords.
+- A word matches inside a longer one: `coac` finds `coach`.
+- A word or query of one or two characters matches nothing on its own.
+
+The index is SQLite's FTS5 with its trigram tokenizer, built in memory when
+the server starts, one per worker or thread, so the SQLite it opens needs
+FTS5 and version 3.34 or later. macOS's has it, and Debian 12's and Ubuntu
+24.04's packages are built with it. A server whose SQLite lacks it refuses
+to start (exit 78), naming the library. `SOAK_LOG.md` has what the change
+cost.
 
 The server refuses to start (exit 78) without `UNOTES_KEY` (32+ bytes),
 `UNOTES_PASSWORD` and `UNOTES_SECURE` (`1` behind TLS, as `deploy/fly.toml`

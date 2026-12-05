@@ -1,8 +1,10 @@
 """The state, the views and the table that joins them.
 
-The corpus is built once in `make` and never changed, so every view is
-`add_read` and `max_workers()` is 0: any number of workers each hold the
-same notes. The one write, logout, changes a cookie and no state.
+The corpus and its search index are built once in `make` and never
+changed, so every view is `add_read` and `max_workers()` is 0: any number
+of workers each hold the same notes. `make` runs once per worker, loop or
+pool thread, so each holds its own index, as a connection must. The one
+write, logout, changes a cookie and no state.
 
 There is no middleware: every view under the session opens with the same
 two lines, `session_of` and an early return of `refuse`. The login itself —
@@ -35,6 +37,7 @@ from m0_http import (
 )
 
 from corpus import Corpus, Filter
+from search import Search, matching
 from pages import (
     FAVICON, HEALTH, KEYWORD, KEYWORDS, LOGIN, LOGOUT, NOTE, NOTES, ROOT, THEME, THEMES,
     Site,
@@ -73,12 +76,15 @@ def login_from_env() raises -> Login:
 
 
 struct App(ViewState):
-    """What every view is handed: the notes and the one user."""
+    """What every view is handed: the notes, their search index and the one
+    user."""
 
     var corpus: Corpus
+    var search: Search
     var login: Login
 
-    def __init__(out self, var corpus: Corpus, var login: Login):
+    def __init__(out self, var corpus: Corpus, var login: Login) raises:
+        self.search = Search(corpus)
         self.corpus = corpus^
         self.login = login^
 
@@ -113,11 +119,14 @@ struct App(ViewState):
         var corpus = load_corpus(notes, themes)
         for i in range(len(corpus.warnings)):
             print(String("unotes: WARNING ", corpus.warnings[i]), flush=True)
+        var count = len(corpus)
+        var themes_count = len(corpus.theme_titles)
+        var app = App(corpus^, login_from_env())
         print(String(
-            "unotes: ", len(corpus), " notes, ", len(corpus.theme_titles),
-            " themes from ", notes,
+            "unotes: ", count, " notes, ", themes_count, " themes from ", notes,
+            "; search index built in ", app.search.build_us, " µs",
         ), flush=True)
-        return App(corpus^, login_from_env())
+        return app^
 
     @staticmethod
     def urls() raises -> Views[Self]:
@@ -159,10 +168,12 @@ def filter_of(req: HTTPRequest) -> Filter:
 def _listed(
     req: HTTPRequest, app: App, want: Filter, session: SessionVerdict, title: String
 ) raises -> HTTPResponse:
-    """Scan, time the scan, render. The cost is in the page and in a header,
-    because "is the in-memory scan fast enough" is this app's measured claim."""
+    """Search and filter, time both, render. The cost is in the page and in
+    a header (`x-scan-us`, the name it had when this was a byte scan),
+    because "is the in-memory search fast enough" is this app's measured
+    claim."""
     var started = perf_counter_ns()
-    var matches = app.corpus.select(want)
+    var matches = matching(app.corpus, app.search, want)
     var scan_us = Int((perf_counter_ns() - started) // 1000)
     var resp = page_or_fragment(
         req,
