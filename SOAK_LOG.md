@@ -1465,3 +1465,47 @@ pins failed its test when broken once:
   so a query holding one matches nothing.
 
 `smoke.sh` probes a multi-word query and a NUL.
+
+## 2026-12-05 — the deploy, search on FTS5
+
+**Which traffic this is: a probe, then a signed-in check.** PR #5 was merged
+as `c1df0a5`; its Tests run on the same tree was green on Ubuntu. The image
+was built from it. The data did not move: the owner's `notes.sqlite` (last
+written 2026-05-22, no WAL beside it) and its copy in `data/` hold the same
+535 notes and 1,015 keyword links, and the theme map is byte for byte the
+copy. So this deploy changed the search and nothing else.
+
+| step | result |
+|---|---|
+| `fly deploy -c deploy/fly.toml --remote-only --build-only --push --image-label fts5-c1df0a5` | ok, 133 s. The runtime stage installed `libsqlite3-0 3.40.1-2+deb12u2`. Two layer uploads got a 502 from the registry and were retried; the manifest was pushed |
+| a preflight machine from that image (`fly machine run`, no service, throwaway key and password), then destroyed | `unotes: 535 notes, 12 themes from data/notes.sqlite; search index built in 124706 µs`. Debian 12's SQLite builds the trigram index, so the swap could not fail on it |
+| `fly deploy -c deploy/fly.toml --image registry.fly.io/unotes:fts5-c1df0a5 --ha=false` | ok. Release v9, the same one machine, its check passing |
+| the machine's lines | SIGINT at 21:17:53 UTC, and the old server exited 0 within the second. At 21:17:55 the new one printed `unotes: WARNING row 520 …`, then `… search index built in 103135 µs` |
+| the poller, 21:17:41 → 21:19:24 UTC | 264 signed-out `GET /health`, all answered 200. The one sent at 21:17:54 was held across the swap and answered after 1.74 s; no other took more than 0.16 s |
+
+Signed in afterwards, with the password from `.env.local`:
+- the login was a 303 to `/notes`;
+- `/notes`, `/notes/25`, `/keywords`, `/keywords/athletics`, `/themes` and
+  `/themes/7` each answered 200 with the page, in 33–62 ms;
+- signed out, `/notes` is a 303 to `/login` and a swap a 401, and `http://`
+  is a 301 to `https://`.
+
+Search on the Fly machine (`shared-cpu-1x`), `x-scan-us`, six of each,
+against the scan's figures from the 0.12.0 deploy's section of this log:
+
+| query | the scan | FTS5 |
+|---|---|---|
+| `q=the` (526 matches) | 184–284 µs | 1,499–1,957 µs |
+| `q=football` (39 matches, as before) | 1,243–1,611 µs | 853–1,314 µs |
+| `q=chapel` | — | 602–779 µs |
+| `q=zzzzqqqq` | 1,171–1,690 µs | 171–257 µs |
+| `q=town college` (192 matches) | — | 1,560–1,907 µs |
+| the 24 sentence-length queries, best of six each: median, max | — | 6.3 ms, 13.0 ms |
+
+- A pasted sentence costs up to 13 ms of the shared vCPU. That is under the
+  40–57 ms round trip from here, but it bounds one loop at roughly 75 such
+  searches a second.
+- A common word costs about 1.5–2 ms, where the scan took 0.2–0.3 ms.
+- `q=U` answers 0 notes, as designed.
+
+The way back is release v8's image, `registry.fly.io/unotes:m0-0.12.0`.
